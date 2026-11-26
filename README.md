@@ -17,13 +17,14 @@ Non-commercial use only (CC BY-NC-SA 4.0).
 
 Start command `python aicheck.py` with env `AICHECK_SERVER=1`, `HF_TOKEN` (read access to rahulxc/aicheck-editlens-int8), `AICHECK_PASSWORD`. Uses the int8 ONNX export (corr 0.998 with fp32, 96% same band), about 950 MB RAM, so Render Standard (2 GB).
 
-## Bands (set on 240 held-out texts from pangram/editlens_iclr)
+## Bands
 
-| Score | Verdict | Human | AI-edited | AI-generated |
-|---|---|---|---|---|
-| < 0.10 | human | 89% | 11% | 0% |
-| 0.10 - 0.25 | unclear | 11% | 15% | 0% |
-| 0.25 - 0.70 | AI-edited | 0% | 55% | 1% |
-| >= 0.70 | AI-generated | 0% | 19% | 99% |
+Calibration: 200 human texts (60 Wikipedia from the 2022-03 dump, 60 Project Gutenberg, 80 Pangram test human) vs 44 current Claude texts (20 encyclopedia, 10 fiction, 10 plain-style notes, 4 chat replies).
 
-AUROC human vs AI-generated 1.00, human vs AI-edited 0.95. Under 75 words = too short.
+| Score | Verdict | Human texts | AI texts |
+|---|---|---|---|
+| < 0.05 | likely human | 146/200 (73%) | 3/44 (7%) |
+| 0.05 - 0.30 | can't tell | 53/200 (26%) | 13/44 (30%) |
+| >= 0.30 | likely AI | 1/200 (0.5%) | 28/44 (64%) |
+
+AUROC 0.94. By AI type: encyclopedia 0.985, modern fiction 1.00, plain notes 0.93, chat replies 0.89, period-style fiction 0.77. Under 75 words = too short.

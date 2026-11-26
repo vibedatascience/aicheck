@@ -11,10 +11,14 @@ Personal, non-commercial use only (model license: CC BY-NC-SA 4.0).
 
 Scoring
   The model outputs 4 ordinal buckets (human ... AI-generated). Score = expected
-  bucket / 3, in [0, 1]. Bands, set on 240 texts from Pangram's held-out test
-  split (pangram/editlens_iclr, 80 human / 80 AI-edited / 80 AI-generated):
-    < 0.10 human | 0.10-0.25 unclear | 0.25-0.70 AI-edited | >= 0.70 AI-generated
-  No human text scored above 0.25 (max 0.216); 99% of AI-generated text >= 0.70.
+  bucket / 3, in [0, 1]. Bands set on a calibration set of 200 human texts
+  (60 Wikipedia 2022-03 dump, 60 Project Gutenberg, 80 Pangram test human) and
+  44 current Claude texts (encyclopedia, fiction, plain-style notes, chat replies):
+    < 0.05 likely human   146/200 human,  3/44 AI
+    0.05-0.30 can't tell   53/200 human, 13/44 AI
+    >= 0.30 likely AI       1/200 human, 28/44 AI
+  AUROC 0.94 overall. Weak spots: AI imitating old prose (0.77), plain-style
+  notes (0.93), short chat replies (0.89).
   Text under 75 words is unreliable (the model was trained with min_words=75).
 """
 
@@ -41,7 +45,7 @@ ONNX_REPO = os.environ.get("AICHECK_ONNX_REPO", "rahulxc/aicheck-editlens-int8")
 PASSWORD = os.environ.get("AICHECK_PASSWORD", "")
 MAX_LEN = 512
 MIN_WORDS = 75
-CUTS = (0.10, 0.25, 0.70)
+CUTS = (0.05, 0.30)
 BOILERPLATE = ["Sure", "Here", "Abstract", "Title", "I'm happy to help", "Certainly"]
 
 
@@ -65,14 +69,12 @@ def count_words(text):
 def verdict(score, words):
     if words < MIN_WORDS:
         v = "too short"
-    elif score >= CUTS[2]:
-        v = "AI-generated"
     elif score >= CUTS[1]:
-        v = "AI-edited"
+        v = "likely AI"
     elif score >= CUTS[0]:
-        v = "unclear"
+        v = "can't tell"
     else:
-        v = "human"
+        v = "likely human"
     return v
 
 
@@ -212,10 +214,11 @@ svg text{font:10px 'IBM Plex Mono',monospace;fill:#64748b}
  <div id="out"><div class="lbl">Open Pangram / EditLens roberta-large. Personal, non-commercial use.</div><div id="res"></div><div id="hist"></div></div>
 </div>
 <script>
-const $=s=>document.querySelector(s), CUT=[0.10,0.25,0.70], MAXS=1;
-const HEX={'AI-generated':'#E60023','AI-edited':'#f08a8a','unclear':'#64748b','human':'#0d9488','too short':'#cbd5e1'};
+const $=s=>document.querySelector(s), CUT=[0.05,0.30], MAXS=1;
+const HEX={'likely AI':'#E60023',"can't tell":'#64748b','likely human':'#0d9488','too short':'#cbd5e1'};
+const EVID={'likely human':'73% of human texts, 7% of AI texts score here',"can't tell":'26% of human texts, 30% of AI texts score here','likely AI':'0.5% of human texts, 64% of AI texts score here','too short':'under 75 words: not reliable'};
 const col=v=>HEX[v]||'#cbd5e1';
-const tint=v=>({'AI-generated':'rgba(230,0,35,.10)','AI-edited':'rgba(240,138,138,.12)','unclear':'rgba(100,116,139,.10)','human':'rgba(13,148,136,.07)'}[v]||'#f8fafc');
+const tint=v=>({'likely AI':'rgba(230,0,35,.09)',"can't tell":'rgba(100,116,139,.10)','likely human':'rgba(13,148,136,.07)'}[v]||'#f8fafc');
 const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const wc=()=>{const n=($('#t').value.match(/\b\w+\b/g)||[]).length;$('#wc').textContent=n+' words'+(n<75?' (need 75)':'')};
 $('#t').addEventListener('input',wc);
@@ -223,13 +226,12 @@ let hist=[];try{hist=JSON.parse(localStorage.getItem('aicheck_hist')||'[]')}catc
 function gauge(score){
  const W=Math.max($('#res').clientWidth,300),x=s=>8+Math.min(s,MAXS)/MAXS*(W-16);
  return `<svg width="${W}" height="34">
- <rect x="8" y="8" width="${x(CUT[0])-8}" height="10" fill="#0d9488" opacity=".3"/>
+ <rect x="8" y="8" width="${x(CUT[0])-8}" height="10" fill="#0d9488" opacity=".35"/>
  <rect x="${x(CUT[0])}" y="8" width="${x(CUT[1])-x(CUT[0])}" height="10" fill="#64748b" opacity=".3"/>
- <rect x="${x(CUT[1])}" y="8" width="${x(CUT[2])-x(CUT[1])}" height="10" fill="#f08a8a" opacity=".4"/>
- <rect x="${x(CUT[2])}" y="8" width="${W-8-x(CUT[2])}" height="10" fill="#E60023" opacity=".3"/>
+ <rect x="${x(CUT[1])}" y="8" width="${W-8-x(CUT[1])}" height="10" fill="#E60023" opacity=".25"/>
  <line x1="${x(score)}" x2="${x(score)}" y1="2" y2="24" stroke="#0f172a" stroke-width="3"/>
- <text x="8" y="32">0 human</text><text x="${x(CUT[0])+3}" y="32">.10 unclear</text><text x="${x(CUT[1])+3}" y="32">.25 AI-edited</text>
- <text x="${x(CUT[2])+3}" y="32">.70 AI-generated</text><text x="${W-14}" y="32">1</text></svg>`}
+ <text x="8" y="32">0</text><text x="${x(CUT[0])+3}" y="32">.05 can't tell</text><text x="${x(CUT[1])+3}" y="32">.30 likely AI</text>
+ <text x="${W-14}" y="32">1</text></svg>`}
 function strip(segs){
  if(segs.length<2)return'';const W=Math.max($('#res').clientWidth,300),H=46,bw=(W-16)/segs.length,y=s=>H-12-Math.min(s,MAXS)/MAXS*(H-16);
  return `<div class="lbl">By paragraph group</div><svg width="${W}" height="${H}">
@@ -238,6 +240,7 @@ function strip(segs){
 function render(r){
  const p=r.bucket_probs,pc=['#0d9488','#5eead4','#fca5a5','#E60023'];
  $('#res').innerHTML=`<div class="head"><span class="big">${r.score.toFixed(3)}</span><span class="vd" style="color:${col(r.verdict)}">${r.verdict}</span><span class="lbl">${r.words} words, ${r.segments.length} group${r.segments.length>1?'s':''}</span></div>
+ <div class="lbl" style="text-transform:none">${EVID[r.verdict]||''}</div>
  ${gauge(r.score)}
  <div class="lbl">Bucket probs: human / light AI / moderate AI / AI</div>
  <div class="probs">${p.map((v,i)=>`<div style="width:${v*100}%;background:${pc[i]}" title="${(v*100).toFixed(1)}%"></div>`).join('')}</div>
