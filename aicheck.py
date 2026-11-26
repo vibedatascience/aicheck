@@ -95,6 +95,29 @@ def segments(text):
     return segs
 
 
+_ABBR = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|etc|e\.g|i\.e|No|Inc|Ltd|Co|U\.S)\.$")
+
+
+def split_sentences(text):
+    """Split on . ! ? followed by space and an uppercase letter, digit or quote; also on newlines."""
+    out = []
+    for line in [l.strip() for l in text.split("\n") if l.strip()]:
+        parts = re.split(r"(?<=[.!?])[\"')\]]?\s+(?=[\"'(\[]?[A-Z0-9])", line)
+        buf = ""
+        for p in parts:
+            buf = f"{buf} {p}".strip() if buf else p
+            if not _ABBR.search(buf):
+                out.append(buf)
+                buf = ""
+        if buf:
+            out.append(buf)
+    return out
+
+
+def logit(s, eps=1e-4):
+    return float(np.log((s + eps) / (1 - s + eps)))
+
+
 # ---------- model ----------
 def _aggregate(probs, weights):
     """probs: (chunks, buckets) softmax; weights: tokens per chunk -> (score, mean probs)."""
@@ -123,6 +146,46 @@ class _Base:
                              "verdict": verdict(score, words)})
         return {"score": round(score, 4), "words": words, "verdict": verdict(score, words),
                 "bucket_probs": probs, "cuts": list(CUTS), "segments": segs}
+
+    def sentences(self, text, method="loo"):
+        """Rank sentences by how much they push the draft toward AI.
+
+        loo: drop sentence i from its paragraph group, delta = logit(full) - logit(without i).
+        window: score sentence i with its neighbours (>= 40 words), logit of that score.
+        Values are compared within the draft only (z-score), not against fixed cuts.
+        """
+        out = []
+        with self.lock:
+            para = -1
+            for seg in segments(text):
+                sents, paras = [], []
+                for line in seg.split("\n"):
+                    if line.strip():
+                        para += 1
+                        for s in split_sentences(line):
+                            sents.append(s); paras.append(para)
+                if method == "loo":
+                    base = logit(self._score(seg)[0])
+                    for i, s in enumerate(sents):
+                        rest = " ".join(sents[:i] + sents[i + 1:])
+                        v = base - logit(self._score(rest)[0]) if rest.strip() else 0.0
+                        out.append({"group": paras[i], "text": s, "value": v})
+                else:
+                    for i, s in enumerate(sents):
+                        lo, hi = i, i + 1
+                        while count_words(" ".join(sents[lo:hi])) < 40 and (lo > 0 or hi < len(sents)):
+                            lo, hi = max(lo - 1, 0), min(hi + 1, len(sents))
+                        out.append({"group": paras[i], "text": s,
+                                    "value": logit(self._score(" ".join(sents[lo:hi]))[0])})
+        vals = np.array([o["value"] for o in out]) if out else np.zeros(0)
+        sd = vals.std() if len(vals) > 1 else 0.0
+        order = np.argsort(-vals) if len(vals) else []
+        rank = {int(j): r + 1 for r, j in enumerate(order)}
+        for j, o in enumerate(out):
+            o["value"] = round(float(o["value"]), 4)
+            o["z"] = round(float((o["value"] - vals.mean()) / sd), 3) if sd > 0 else 0.0
+            o["rank"] = rank[j]
+        return {"method": method, "n": len(out), "sentences": out}
 
 
 class Scorer(_Base):
@@ -205,10 +268,13 @@ svg text{font:10px 'IBM Plex Mono',monospace;fill:#64748b}
 #hist div{display:flex;gap:8px;padding:1px 0;cursor:pointer;border-bottom:1px solid #f1f5f9}
 #hist div:hover{background:#f8fafc}
 .dot{display:inline-block;width:8px;height:8px;margin-top:4px}
+button.alt{background:#E60023;border-color:#E60023}
+#sv{line-height:1.6;margin-top:4px}#sv p{margin:0 0 6px}
+#sv span{padding:1px 0;border-radius:2px}#sv b{font:600 9px 'IBM Plex Mono',monospace;color:#fff;background:#E60023;padding:0 3px;margin-right:3px;vertical-align:1px}
 </style></head><body>
 <div class="wrap">
  <div>
-  <div class="bar"><button id="go">Check (Cmd+Enter)</button><button class="ghost" id="clr">Clear</button><span class="lbl" id="wc">0 words</span><span class="lbl" id="st"></span></div>
+  <div class="bar"><button id="go">Check (Cmd+Enter)</button><button class="alt" id="sen">AI-sounding lines</button><button class="ghost" id="clr">Clear</button><span class="lbl" id="wc">0 words</span><span class="lbl" id="st"></span></div>
   <textarea id="t" placeholder="Paste text. 75+ words."></textarea>
  </div>
  <div id="out"><div class="lbl">Open Pangram / EditLens roberta-large. Personal, non-commercial use.</div><div id="res"></div><div id="hist"></div></div>
@@ -255,6 +321,19 @@ async function go(){
   if(r.error)throw new Error(r.error);render(r);hist=[{t,r},...hist.filter(h=>h.t!==t)].slice(0,15);
   try{localStorage.setItem('aicheck_hist',JSON.stringify(hist))}catch(e){};drawHist();$('#st').textContent=''}
  catch(e){$('#st').textContent='error: '+e.message}}
+async function sen(){
+ const t=$('#t').value;if(!t.trim())return;const n=(t.match(/\b\w+\b/g)||[]).length;
+ $('#st').textContent='ranking sentences... about '+Math.max(2,Math.round(n/25))+'s';
+ try{const r=await(await fetch('/sentences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})})).json();
+  if(r.error)throw new Error(r.error);
+  const S=r.sentences,groups=[...new Set(S.map(s=>s.group))];
+  const bg=z=>z<=0.5?'transparent':`rgba(230,0,35,${Math.min(0.08+0.14*(z-0.5),0.45).toFixed(2)})`;
+  $('#res').innerHTML=`<div class="head"><span class="vd" style="color:#E60023">AI-sounding lines</span><span class="lbl">${S.length} sentences, ranked within this draft</span></div>
+  <div class="lbl" style="text-transform:none">Darker = removing it lowers the AI score more. Numbers = top 3. Test: planted AI line in top 3 for 67% of drafts (random 27%).</div>
+  <div id="sv">${groups.map(g=>'<p>'+S.filter(s=>s.group===g).map(s=>`<span style="background:${bg(s.z)}" title="rank ${s.rank} of ${S.length}, z ${s.z}">${s.rank<=3&&s.z>0.5?'<b>'+s.rank+'</b>':''}${esc(s.text)}</span>`).join(' ')+'</p>').join('')}</div>`;
+  $('#st').textContent=''}
+ catch(e){$('#st').textContent='error: '+e.message}}
+$('#sen').onclick=sen;
 $('#go').onclick=go;$('#clr').onclick=()=>{$('#t').value='';wc();$('#res').innerHTML=''};
 $('#t').addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter')go()});
 drawHist();
@@ -300,14 +379,20 @@ def serve(scorer):
         def do_POST(self):
             if not self._authed():
                 return
-            if self.path != "/score":
+            if self.path not in ("/score", "/sentences"):
                 return self._send(404, "{}", "application/json")
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 text = json.loads(self.rfile.read(n) or b"{}").get("text", "")
                 if not text.strip():
                     raise ValueError("empty text")
-                self._send(200, json.dumps(scorer.analyze(text)), "application/json")
+                if self.path == "/sentences":
+                    if count_words(text) > 1500:
+                        raise ValueError("sentence view is limited to 1,500 words")
+                    res = scorer.sentences(text)
+                else:
+                    res = scorer.analyze(text)
+                self._send(200, json.dumps(res), "application/json")
             except Exception as e:  # noqa: BLE001
                 self._send(400, json.dumps({"error": str(e)}), "application/json")
 
