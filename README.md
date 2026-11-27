@@ -13,6 +13,13 @@ Non-commercial use only (CC BY-NC-SA 4.0).
 - Double-click "AI Check" on the Desktop: opens http://127.0.0.1:7860, paste text, Cmd+Enter.
 - Terminal: `~/.local/bin/aicheck draft.md` or `pbpaste | ~/.local/bin/aicheck -`
 
+## Self-host your own copy
+
+1. Accept the terms on huggingface.co/pangram/editlens_roberta-large.
+2. `HF_TOKEN=hf_... python export_onnx.py --push you/aicheck-editlens-int8` (private repo).
+3. Render web service, Standard plan (2 GB): build `pip install -r requirements.txt`, start `python aicheck.py`, env `AICHECK_SERVER=1`, `HF_TOKEN`, `AICHECK_PASSWORD`, `AICHECK_ONNX_REPO=you/aicheck-editlens-int8`.
+4. Chrome: load `extension/` unpacked, set server URL and password in its popup.
+
 ## Hosted (Render)
 
 Start command `python aicheck.py` with env `AICHECK_SERVER=1`, `HF_TOKEN` (read access to rahulxc/aicheck-editlens-int8), `AICHECK_PASSWORD`. Uses the int8 ONNX export (corr 0.998 with fp32, 96% same band), about 950 MB RAM, so Render Standard (2 GB).
