@@ -1,0 +1,93 @@
+// aicheck background: one request at a time to the server, cached by text hash.
+const DEFAULTS = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: true };
+const CACHE_MAX = 1500;
+let queue = [];
+let busy = false;
+
+async function settings() {
+  return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) };
+}
+
+function hash(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return "h" + (h >>> 0).toString(36) + s.length;
+}
+
+async function cacheGet(key) {
+  const r = await chrome.storage.local.get("cache");
+  return (r.cache || {})[key];
+}
+
+async function cachePut(key, val) {
+  const r = await chrome.storage.local.get("cache");
+  const c = r.cache || {};
+  c[key] = { ...val, t: Date.now() };
+  const keys = Object.keys(c);
+  if (keys.length > CACHE_MAX) {
+    keys.sort((a, b) => c[a].t - c[b].t).slice(0, keys.length - CACHE_MAX).forEach(k => delete c[k]);
+  }
+  await chrome.storage.local.set({ cache: c });
+}
+
+async function callServer(text, path = "/quick") {
+  const s = await settings();
+  if (!s.password) throw new Error("no password set");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90000);
+  try {
+    const r = await fetch(s.server.replace(/\/$/, "") + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Basic " + btoa("ext:" + s.password) },
+      body: JSON.stringify({ text }),
+      signal: ctrl.signal,
+    });
+    if (r.status === 401) throw new Error("wrong password");
+    if (!r.ok) throw new Error("server " + r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function pump() {
+  if (busy) return;
+  busy = true;
+  while (queue.length) {
+    const job = queue.shift();
+    try {
+      const key = hash(job.text);
+      let res = await cacheGet(key);
+      if (!res) {
+        res = await callServer(job.text);
+        await cachePut(key, res);
+      }
+      job.resolve({ ok: true, ...res });
+    } catch (e) {
+      job.resolve({ ok: false, error: String(e.message || e) });
+    }
+  }
+  busy = false;
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.type === "score") {
+    (async () => {
+      const cached = await cacheGet(hash(msg.text));
+      if (cached) return reply({ ok: true, cached: true, ...cached });
+      // newest requests first: what is on screen now matters more than what scrolled past
+      queue.unshift({ text: msg.text, resolve: reply });
+      pump();
+    })();
+    return true;
+  }
+  if (msg.type === "test") {
+    callServer("This is a short connection test from the aicheck extension.").then(
+      r => reply({ ok: true, ...r }), e => reply({ ok: false, error: String(e.message || e) }));
+    return true;
+  }
+  if (msg.type === "clearCache") {
+    chrome.storage.local.remove("cache").then(() => reply({ ok: true }));
+    return true;
+  }
+});
