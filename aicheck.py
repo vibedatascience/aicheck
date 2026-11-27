@@ -379,14 +379,21 @@ def serve(scorer):
         def do_POST(self):
             if not self._authed():
                 return
-            if self.path not in ("/score", "/sentences"):
+            if self.path not in ("/score", "/sentences", "/quick"):
                 return self._send(404, "{}", "application/json")
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 text = json.loads(self.rfile.read(n) or b"{}").get("text", "")
                 if not text.strip():
                     raise ValueError("empty text")
-                if self.path == "/sentences":
+                if self.path == "/quick":
+                    if count_words(text) > 3000:
+                        text = " ".join(text.split()[:3000])
+                    w = count_words(clean_text(text))
+                    with scorer.lock:
+                        sc = scorer._score(text)[0]
+                    res = {"score": round(sc, 4), "words": w, "verdict": verdict(sc, w)}
+                elif self.path == "/sentences":
                     if count_words(text) > 1500:
                         raise ValueError("sentence view is limited to 1,500 words")
                     res = scorer.sentences(text)
