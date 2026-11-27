@@ -11,7 +11,7 @@
   };
   const LABEL = { ai: "AI", unclear: "unclear", human: "human" };
   const state = new Map();
-  let opts = { enabled: true, showShort: true, dimAI: false, demo: false };
+  let opts = { enabled: true, showShort: true, dimAI: false, demo: false, demoMedia: true };
   let card = null, cardFor = null;
 
   const words = t => (t.match(/\b\w+\b/g) || []).length;
@@ -212,9 +212,9 @@
       const w = i.getBoundingClientRect().width || i.width;
       if (!w) return;
       if (w <= 80) i.classList.add("aic-pii-img");
-      else if (i.closest(POST_SEL.join(","))) i.classList.add("aic-pii-media");
+      else if (opts.demoMedia && i.closest(POST_SEL.join(","))) i.classList.add("aic-pii-media");
     });
-    document.querySelectorAll("video").forEach(v => v.classList.add("aic-pii-media"));
+    if (opts.demoMedia) document.querySelectorAll("video").forEach(v => v.classList.add("aic-pii-media"));
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = walker.nextNode())) {
@@ -325,8 +325,8 @@
   new MutationObserver(() => { if (!pend) { pend = true; setTimeout(() => { pend = false; scan(); if (opts.demo) demoApply(); }, 300); } })
     .observe(document.body, { childList: true, subtree: true });
 
-  chrome.storage.local.get(["enabled", "showShort", "dimAI", "demo"]).then(s => {
-    opts = { enabled: s.enabled !== false, showShort: s.showShort !== false, dimAI: s.dimAI === true, demo: s.demo === true };
+  chrome.storage.local.get(["enabled", "showShort", "dimAI", "demo", "demoMedia"]).then(s => {
+    opts = { enabled: s.enabled !== false, showShort: s.showShort !== false, dimAI: s.dimAI === true, demo: s.demo === true, demoMedia: s.demoMedia !== false };
     if (opts.demo) demoApply();
     scan();
   });
@@ -334,7 +334,8 @@
     if (ch.enabled) opts.enabled = ch.enabled.newValue !== false;
     if (ch.showShort) opts.showShort = ch.showShort.newValue !== false;
     if (ch.dimAI) opts.dimAI = ch.dimAI.newValue === true;
-    if (ch.demo) { opts.demo = ch.demo.newValue === true; opts.demo ? demoApply() : demoClear(); }
+    if (ch.demoMedia) opts.demoMedia = ch.demoMedia.newValue !== false;
+    if (ch.demo || ch.demoMedia) { if (ch.demo) opts.demo = ch.demo.newValue === true; demoClear(); if (opts.demo) demoApply(); }
     if (ch.password || ch.server || ch.cache) [...state.entries()].forEach(([el, st]) => {
       if (st.status === "error" || (ch.cache && !ch.cache.newValue)) { el.querySelector(".aic-badge")?.remove(); state.delete(el); seen.delete(el); }
     });
