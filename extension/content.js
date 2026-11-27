@@ -11,7 +11,7 @@
   };
   const LABEL = { ai: "AI", unclear: "unclear", human: "human" };
   const state = new Map();
-  let opts = { enabled: true, showShort: false, dimAI: false };
+  let opts = { enabled: true, showShort: true, dimAI: false };
   let card = null, cardFor = null;
 
   const words = t => (t.match(/\b\w+\b/g) || []).length;
@@ -59,15 +59,15 @@
       b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); openCard(el, b); });
       (box && box.parentElement ? box.parentElement : el).insertBefore(b, box || el.firstChild);
     }
-    const kind = st.status === "done" ? (st.words < MIN_LOW ? "short" : band(st.score)) : st.status;
+    const kind = st.status === "done" ? (st.words < MIN_LOW ? "short" : band(st.score)) : st.status === "idle" ? "pending" : st.status;
     const low = st.status === "done" && st.words < MIN_FULL && kind !== "short";
     b.dataset.k = kind;
     b.classList.toggle("aic-low", low);
     el.classList.toggle("aic-post-ai", kind === "ai");
     el.classList.toggle("aic-dim", kind === "ai" && opts.dimAI);
-    if (kind === "pending") b.innerHTML = `<span class="aic-dot"></span>`;
+    if (kind === "pending") b.innerHTML = `<span class="aic-dot"></span><span class="aic-t">checking</span>`;
     else if (kind === "error") b.innerHTML = `<span class="aic-dot"></span><span class="aic-t">aicheck: ${st.error}</span>`;
-    else if (kind === "short") b.innerHTML = `<span class="aic-t">${st.words}w</span>`;
+    else if (kind === "short") b.innerHTML = `<span class="aic-t">too short</span>`;
     else if (kind === "human") b.innerHTML = `<span class="aic-dot"></span><span class="aic-t">human</span>`;
     else if (kind === "unclear") b.innerHTML = `<span class="aic-t">unclear</span><span class="aic-n">${pct(st.score)}</span>`;
     else b.innerHTML = `<span class="aic-t">AI</span><span class="aic-n">${pct(st.score)}</span>${meter(st.score)}`;
@@ -221,43 +221,81 @@
   }
   const SLOP_ICON = '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 15V2m0 0h8.5l-1.8 3 1.8 3H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>';
 
-  // ---------- scoring ----------
-  function score(el) {
-    if (state.has(el) || !opts.enabled) return;
-    const text = postText(el), w = words(text);
-    const st = { status: "pending", words: w, author: author(el), snippet: text.slice(0, 90), text };
-    state.set(el, st);
-    if (w < MIN_LOW) { Object.assign(st, { status: "done", score: null }); return render(el, st); }
-    render(el, st);
-    chrome.runtime.sendMessage({ type: "score", text }, res => {
+  // ---------- scoring: only posts on screen, cancel when scrolled away, retry on timeout ----------
+  let nextId = 1;
+  function request(el, st) {
+    const id = st.jobId = nextId++;
+    st.status = "pending"; render(el, st);
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return; done = true;
+      st.tries = (st.tries || 0) + 1;
+      if (st.tries < 3 && visible.has(el)) request(el, st);
+      else { Object.assign(st, { status: "error", error: "timed out" }); render(el, st); }
+    }, 60000);
+    chrome.runtime.sendMessage({ type: "score", text: st.text, id }, res => {
+      if (done || st.jobId !== id) return;
+      done = true; clearTimeout(timer);
       if (chrome.runtime.lastError || !res) Object.assign(st, { status: "error", error: "extension reloaded, refresh page" });
+      else if (res.cancelled) { st.status = "idle"; }
       else if (!res.ok) Object.assign(st, { status: "error", error: res.error });
       else Object.assign(st, { status: "done", score: res.score });
       render(el, st);
     });
   }
 
+  function onVisible(el) {
+    if (!opts.enabled) return;
+    let st = state.get(el);
+    const text = postText(el), w = words(text);
+    if (!st || (st.text !== text && w > words(st.text || ""))) {
+      st = { status: "idle", words: w, author: author(el), snippet: text.slice(0, 90), text };
+      state.set(el, st);
+    }
+    if (st.status === "done" || st.status === "pending") return render(el, st);
+    if (w < MIN_LOW) { Object.assign(st, { status: "done", score: null }); return render(el, st); }
+    request(el, st);
+  }
+  function onHidden(el) {
+    const st = state.get(el);
+    if (st && st.status === "pending" && st.jobId) {
+      chrome.runtime.sendMessage({ type: "cancel", id: st.jobId }, () => void chrome.runtime.lastError);
+    }
+  }
+
+  const visible = new Set();
   const io = new IntersectionObserver(entries => {
-    entries.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); score(e.target); } });
-  }, { rootMargin: "800px 0px" });
+    entries.forEach(e => {
+      if (e.isIntersecting) { visible.add(e.target); onVisible(e.target); }
+      else { visible.delete(e.target); onHidden(e.target); }
+    });
+  }, { rootMargin: "250px 0px" });
   const seen = new WeakSet();
-  const scan = () => findPosts().forEach(p => { if (!seen.has(p)) { seen.add(p); io.observe(p); } });
+  function scan() {
+    findPosts().forEach(p => {
+      if (!seen.has(p)) { seen.add(p); io.observe(p); }
+      // LinkedIn re-renders posts: put back a badge it removed, rescore if the text changed
+      const st = state.get(p);
+      if (st && visible.has(p) && (!p.querySelector(".aic-badge") || postText(p) !== st.text)) onVisible(p);
+    });
+  }
   let pend = false;
   new MutationObserver(() => { if (!pend) { pend = true; setTimeout(() => { pend = false; scan(); }, 400); } })
     .observe(document.body, { childList: true, subtree: true });
 
   chrome.storage.local.get(["enabled", "showShort", "dimAI"]).then(s => {
-    opts = { enabled: s.enabled !== false, showShort: s.showShort === true, dimAI: s.dimAI === true };
+    opts = { enabled: s.enabled !== false, showShort: s.showShort !== false, dimAI: s.dimAI === true };
     scan();
   });
   chrome.storage.onChanged.addListener(ch => {
     if (ch.enabled) opts.enabled = ch.enabled.newValue !== false;
-    if (ch.showShort) opts.showShort = ch.showShort.newValue === true;
+    if (ch.showShort) opts.showShort = ch.showShort.newValue !== false;
     if (ch.dimAI) opts.dimAI = ch.dimAI.newValue === true;
     if (ch.password || ch.server || ch.cache) [...state.entries()].forEach(([el, st]) => {
       if (st.status === "error" || (ch.cache && !ch.cache.newValue)) { el.querySelector(".aic-badge")?.remove(); state.delete(el); seen.delete(el); }
     });
     state.forEach((st, el) => render(el, st));
+    visible.forEach(el => onVisible(el));
     scan();
   });
 

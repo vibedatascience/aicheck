@@ -25,9 +25,9 @@
 /* human: tiny teal dot + word, no box */
 .aic-badge[data-k="human"] { color: #0d9488; padding: 0 2px; font-weight: 500; opacity: .85; }
 /* short: faint word count (only when enabled in settings) */
-.aic-badge[data-k="short"] { color: #94a3b8; padding: 0 2px; font-weight: 400; }
+.aic-badge[data-k="short"] { color: #94a3b8; padding: 0 2px; font-weight: 400; cursor: default; }
 /* pending: a breathing dot */
-.aic-badge[data-k="pending"] { color: #cbd5e1; padding: 0 2px; cursor: default; }
+.aic-badge[data-k="pending"] { color: #94a3b8; padding: 0 2px; cursor: default; font-weight: 400; }
 .aic-badge[data-k="pending"] .aic-dot { animation: aic-breathe 1.2s ease-in-out infinite; }
 .aic-badge[data-k="error"] { color: #b45309; box-shadow: inset 0 0 0 1px #fcd34d; background: #fffbeb; font-weight: 500; }
 /* under 75 words: same state, visibly tentative */
