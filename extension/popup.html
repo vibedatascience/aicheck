@@ -38,6 +38,7 @@ button.ghost{background:#fff;color:var(--ink)}
 .chk{display:flex;align-items:center;gap:6px;margin:2px 0 6px}
 #msg{font:11px "IBM Plex Mono",ui-monospace,Menlo,monospace}
 .empty{color:var(--mid);padding:10px 0}
+.blur{filter:blur(4px)}
 </style></head>
 <body>
 <div class="top">
@@ -49,6 +50,7 @@ button.ghost{background:#fff;color:var(--ink)}
 <div id="stats"></div>
 <div class="list" id="list"></div>
 <label class="chk" style="margin-top:8px"><input type="checkbox" id="dimAI"> Dim posts that read as likely AI</label>
+<label class="chk"><input type="checkbox" id="demo"> Demo mode: blur names, photos and headlines</label>
 <details id="set">
   <summary>Settings</summary>
   <div style="margin-top:6px">

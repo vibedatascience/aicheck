@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-const DEF = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: true, dimAI: false };
+const DEF = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: true, dimAI: false, demo: false };
 const COL = { "likely AI": "#E60023", "can't tell": "#64748b", "likely human": "#0d9488", short: "#cbd5e1", pending: "#e2e8f0", error: "#f59e0b" };
 const ORDER = ["likely AI", "can't tell", "likely human", "short", "pending"];
 const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -7,7 +7,7 @@ const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 async function load() {
   const s = { ...DEF, ...(await chrome.storage.local.get(Object.keys(DEF))) };
   $("#server").value = s.server; $("#password").value = s.password;
-  $("#enabled").checked = s.enabled; $("#showShort").checked = s.showShort; $("#dimAI").checked = s.dimAI;
+  $("#enabled").checked = s.enabled; $("#showShort").checked = s.showShort; $("#dimAI").checked = s.dimAI; $("#demo").checked = s.demo;
   if (!s.password) $("#set").open = true;
 }
 
@@ -18,7 +18,9 @@ async function tab() {
   return t;
 }
 
+let demo = false;
 async function stats() {
+  demo = (await chrome.storage.local.get("demo")).demo === true;
   const t = await tab();
   let r = null;
   try { if (t) r = await chrome.tabs.sendMessage(t.id, { type: "stats" }); } catch (e) { r = null; }
@@ -45,7 +47,7 @@ async function stats() {
   $("#list").innerHTML = top.length ? '<div class="lbl" style="margin:6px 0 2px">Most AI-sounding on this page</div>' + top.map(x => `
     <div class="row" data-id="${x.id}">
       <div class="sc" style="color:${COL[x.verdict]}">${x.score.toFixed(2)}</div>
-      <div><div class="au">${esc(x.author)}</div><div class="sn">${esc(x.snippet)}</div>
+      <div><div class="au${demo ? " blur" : ""}">${esc(x.author)}</div><div class="sn">${esc(x.snippet)}</div>
       <div class="bar"><i style="width:${Math.min(100, x.score * 100)}%;background:${COL[x.verdict]}"></i></div></div>
     </div>`).join("") : "";
   document.querySelectorAll(".row").forEach(el => el.onclick = async () => {
@@ -56,6 +58,7 @@ async function stats() {
 $("#enabled").onchange = e => chrome.storage.local.set({ enabled: e.target.checked });
 $("#showShort").onchange = e => chrome.storage.local.set({ showShort: e.target.checked });
 $("#dimAI").onchange = e => chrome.storage.local.set({ dimAI: e.target.checked });
+$("#demo").onchange = e => chrome.storage.local.set({ demo: e.target.checked });
 $("#save").onclick = async () => {
   await chrome.storage.local.set({ server: $("#server").value.trim() || DEF.server, password: $("#password").value });
   $("#msg").textContent = "saved"; $("#msg").style.color = "#0d9488";

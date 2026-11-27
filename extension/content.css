@@ -112,3 +112,8 @@
   background: #fff; color: #E60023; box-shadow: inset 0 0 0 1.5px #E60023; font: 600 11px "IBM Plex Mono", ui-monospace, Menlo, monospace; }
 .aic-slopbtn:hover { background: #fff5f6; }
 .aic-slopbtn[disabled] { color: #fff; background: #0f172a; box-shadow: none; cursor: default; }
+
+/* demo mode (Settings > Demo mode): hide names, photos and headlines for recordings */
+.aic-pii { filter: blur(5px) !important; user-select: none !important; }
+.aic-pii-img { filter: blur(7px) !important; }
+.aic-pii-media { filter: blur(12px) saturate(.9) !important; }

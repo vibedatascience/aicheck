@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "aicheck for LinkedIn",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Flags how AI-sounding each LinkedIn post is, using your own aicheck server (Open Pangram).",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://aicheck-opr8.onrender.com/*"],

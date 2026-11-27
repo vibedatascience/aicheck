@@ -11,7 +11,7 @@
   };
   const LABEL = { ai: "AI", unclear: "unclear", human: "human" };
   const state = new Map();
-  let opts = { enabled: true, showShort: true, dimAI: false };
+  let opts = { enabled: true, showShort: true, dimAI: false, demo: false };
   let card = null, cardFor = null;
 
   const words = t => (t.match(/\b\w+\b/g) || []).length;
@@ -196,6 +196,38 @@
     });
   }
 
+  // ---------- demo mode: blur names, photos, headlines (for screen recordings) ----------
+  const PII_LINKS = 'a[href*="/in/"], a[href*="/company/"], a[href*="/school/"], a[href*="/showcase/"], a[href*="/groups/"]';
+  const PII_SKIP = /^(Follow|Following|Promoted|Suggested|Feed post|Like|Comment|Repost|Send|Reply|Load more comments|See more|… more|more|Edited|\d+[smhdwy]|•|likes this|loves this|commented|reposted this)$/i;
+  const OURS = ".aic-badge,.aic-card,.aic-slop";
+  const grey = el => { const m = getComputedStyle(el).color.match(/\d+/g); if (!m) return false; const [r, g, b] = m.map(Number); return Math.max(r, g, b) - Math.min(r, g, b) < 30 && r > 70 && r < 200; };
+  function demoApply() {
+    document.documentElement.classList.add("aic-demo");
+    document.querySelectorAll(PII_LINKS).forEach(a => { if (!a.closest(OURS)) a.classList.add("aic-pii"); });
+    document.querySelectorAll("img").forEach(i => {
+      if (i.closest(OURS) || i.classList.contains("aic-pii-img") || i.classList.contains("aic-pii-media")) return;
+      const w = i.getBoundingClientRect().width || i.width;
+      if (!w) return;
+      if (w <= 80) i.classList.add("aic-pii-img");
+      else if (i.closest(POST_SEL.join(","))) i.classList.add("aic-pii-media");
+    });
+    document.querySelectorAll("video").forEach(v => v.classList.add("aic-pii-media"));
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      const t = n.nodeValue.trim();
+      if (!t || t.length < 3 || PII_SKIP.test(t)) continue;
+      const el = n.parentElement;
+      if (!el || el.classList.contains("aic-pii") || el.closest(".aic-pii")) continue;
+      if (el.closest('[data-testid="expandable-text-box"],button,nav,header,[role="menu"],' + OURS)) continue;
+      if (parseFloat(getComputedStyle(el).fontSize) <= 14 && grey(el) && !/^[\d,.]+\s*(followers|comments?|reposts?|reactions?)?$/i.test(t)) el.classList.add("aic-pii");
+    }
+  }
+  function demoClear() {
+    document.documentElement.classList.remove("aic-demo");
+    document.querySelectorAll(".aic-pii,.aic-pii-img,.aic-pii-media").forEach(e => e.classList.remove("aic-pii", "aic-pii-img", "aic-pii-media"));
+  }
+
   // ---------- LinkedIn's own "Seems like AI slop" feedback, one post per click ----------
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   async function markSlop(el, st) {
@@ -280,17 +312,19 @@
     });
   }
   let pend = false;
-  new MutationObserver(() => { if (!pend) { pend = true; setTimeout(() => { pend = false; scan(); }, 400); } })
+  new MutationObserver(() => { if (!pend) { pend = true; setTimeout(() => { pend = false; scan(); if (opts.demo) demoApply(); }, 300); } })
     .observe(document.body, { childList: true, subtree: true });
 
-  chrome.storage.local.get(["enabled", "showShort", "dimAI"]).then(s => {
-    opts = { enabled: s.enabled !== false, showShort: s.showShort !== false, dimAI: s.dimAI === true };
+  chrome.storage.local.get(["enabled", "showShort", "dimAI", "demo"]).then(s => {
+    opts = { enabled: s.enabled !== false, showShort: s.showShort !== false, dimAI: s.dimAI === true, demo: s.demo === true };
+    if (opts.demo) demoApply();
     scan();
   });
   chrome.storage.onChanged.addListener(ch => {
     if (ch.enabled) opts.enabled = ch.enabled.newValue !== false;
     if (ch.showShort) opts.showShort = ch.showShort.newValue !== false;
     if (ch.dimAI) opts.dimAI = ch.dimAI.newValue === true;
+    if (ch.demo) { opts.demo = ch.demo.newValue === true; opts.demo ? demoApply() : demoClear(); }
     if (ch.password || ch.server || ch.cache) [...state.entries()].forEach(([el, st]) => {
       if (st.status === "error" || (ch.cache && !ch.cache.newValue)) { el.querySelector(".aic-badge")?.remove(); state.delete(el); seen.delete(el); }
     });
