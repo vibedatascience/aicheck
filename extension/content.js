@@ -189,7 +189,10 @@
         const ranked = res.sentences.filter(s => s.z > 0.5).sort((a, b) => a.rank - b.rank).slice(0, 3).map(s => s.text);
         st.hl = { status: "done", on: true, top: ranked };
         const box = textBox(el);
-        if (box) { box.style.webkitLineClamp = "unset"; box.style.display = "block"; box.style.overflow = "visible"; }
+        if (box) {
+          box.style.webkitLineClamp = "unset"; box.style.display = "block"; box.style.overflow = "visible";
+          el.querySelectorAll('[data-testid="expandable-text-button"]').forEach(m => { m.style.display = "none"; });
+        }
       }
       paint();
       if (cardFor === el) { fillCard(el, st); place(); }
@@ -220,7 +223,14 @@
       const el = n.parentElement;
       if (!el || el.classList.contains("aic-pii") || el.closest(".aic-pii")) continue;
       if (el.closest('[data-testid="expandable-text-box"],button,nav,header,[role="menu"],' + OURS)) continue;
-      if (parseFloat(getComputedStyle(el).fontSize) <= 14 && grey(el) && !/^[\d,.]+\s*(followers|comments?|reposts?|reactions?)?$/i.test(t)) el.classList.add("aic-pii");
+      if (parseFloat(getComputedStyle(el).fontSize) > 14 || !grey(el)) continue;
+      // only grey text that sits next to a name or photo link (headlines, time lines, profile details)
+      let anc = el.parentElement, near = false;
+      for (let i = 0; i < 3 && anc && !near; i++, anc = anc.parentElement) {
+        if (anc.querySelector(TEXT_SEL.join(","))) break;
+        if (anc.querySelector("a.aic-pii")) near = true;
+      }
+      if (near) el.classList.add("aic-pii");
     }
   }
   function demoClear() {
