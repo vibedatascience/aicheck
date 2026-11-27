@@ -147,6 +147,82 @@ class _Base:
         return {"score": round(score, 4), "words": words, "verdict": verdict(score, words),
                 "bucket_probs": probs, "cuts": list(CUTS), "segments": segs}
 
+    def segments_ai(self, text, window=75, ranges=True):
+        """Pangram-style breakdown: label every sentence human / unclear / AI.
+
+        Windows of >= `window` words slide one sentence at a time; each window is scored once,
+        each sentence takes the mean score of the windows covering it. % = share of words.
+        """
+        sents, paras = [], []
+        for pi, line in enumerate([l for l in text.split("\n") if l.strip()]):
+            for s in split_sentences(line):
+                sents.append(s); paras.append(pi)
+        if not sents:
+            raise ValueError("no sentences found")
+        wc = [count_words(s) for s in sents]
+        total = sum(wc)
+
+        def run(win):
+            spans = set()
+            for i in range(len(sents)):
+                j, w = i, 0
+                while j < len(sents) and w < win:
+                    w += wc[j]; j += 1
+                if w < win and i > 0:
+                    # tail window too short: extend backwards instead
+                    k = i
+                    while k > 0 and w < win:
+                        k -= 1; w += wc[k]
+                    spans.add((k, j))
+                else:
+                    spans.add((i, j))
+            cover = [[] for _ in sents]
+            for (i, j) in sorted(spans):
+                sc = self._cache.get((i, j))
+                if sc is None:
+                    sc = self._score(" ".join(sents[i:j]))[0]
+                    self._cache[(i, j)] = sc
+                for k in range(i, j):
+                    cover[k].append(sc)
+            return [float(np.mean(c)) for c in cover]
+
+        def label(s):
+            return "ai" if s >= CUTS[1] else "unclear" if s >= CUTS[0] else "human"
+
+        def shares(scores):
+            out = {"ai": 0, "unclear": 0, "human": 0}
+            for s, w in zip(scores, wc):
+                out[label(s)] += w
+            return {k: round(100 * v / total) for k, v in out.items()}
+
+        with self.lock:
+            self._cache = {}
+            scores = run(window)
+            pct = shares(scores)
+            rng = None
+            if ranges and total < 150:
+                alts = [shares(run(w))["ai"] for w in (max(40, window - 25), window + 25)] + [pct["ai"]]
+                rng = [min(alts), max(alts)]
+            overall = self._score(text)[0]
+            self._cache = {}
+        # where the AI words sit (0 = start, 1 = end)
+        pos, acc, aiw = 0.0, 0, 0
+        for s, w in zip(scores, wc):
+            if label(s) == "ai":
+                pos += (acc + w / 2) * w; aiw += w
+            acc += w
+        where = None
+        if aiw and 15 <= pct["ai"] <= 85:
+            c = pos / aiw / total
+            where = "later" if c > 0.6 else "earlier" if c < 0.4 else "spread"
+        kind = ("ai" if pct["ai"] >= 85 else "human" if pct["ai"] <= 15 and pct["unclear"] <= 50
+                else "mixed")
+        return {"words": total, "short": total < 150, "too_short": total < MIN_WORDS // 2,
+                "pct": pct, "range": rng, "where": where, "kind": kind, "overall": round(overall, 4),
+                "window": window,
+                "sentences": [{"text": s, "para": p, "score": round(sc, 4), "label": label(sc), "words": w}
+                              for s, p, sc, w in zip(sents, paras, scores, wc)]}
+
     def sentences(self, text, method="loo"):
         """Rank sentences by how much they push the draft toward AI.
 
