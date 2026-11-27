@@ -32,7 +32,7 @@
   function author(el) {
     const lines = (el.innerText || "").split("\n").map(s => s.trim()).filter(Boolean);
     let i = lines[0] === "Feed post" ? 1 : 0;
-    if (lines[i] && REACTION.test(lines[i])) i++;
+    if (lines[i] && (REACTION.test(lines[i]) || /^(Suggested|Promoted)$/i.test(lines[i]))) i++;
     return (lines[i] || "").slice(0, 60);
   }
 

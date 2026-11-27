@@ -3,26 +3,18 @@
 Local AI-text checker on Open Pangram (EditLens, RoBERTa-large). Runs on your Mac, nothing uploaded.
 Non-commercial use only (CC BY-NC-SA 4.0).
 
-## Install (once, about 5 min)
+## Run it on your own computer (Mac, about 5 min once)
 
-    cd ~/Downloads/aicheck
-    HF_TOKEN=hf_xxx bash install.sh
+1. Accept the model terms on huggingface.co/pangram/editlens_roberta-large (auto-approved), then make a read token at huggingface.co/settings/tokens.
+2. `git clone https://github.com/vibedatascience/aicheck && cd aicheck && bash install.sh` (asks for the token, downloads about 1.4 GB of weights).
+3. Double-click "AI Check" on the Desktop. It serves http://127.0.0.1:7860 (paste text there, or use the extension). Keep it open while you browse.
+4. Chrome: chrome://extensions > Developer mode > Load unpacked > `extension/`. It talks to 127.0.0.1:7860 by default, no password.
 
-## Use
+Terminal: `~/.local/bin/aicheck draft.md` or `pbpaste | ~/.local/bin/aicheck -`. Nothing leaves your computer. Uses Apple GPU (MPS) when available, about 1-2 s per post.
 
-- Double-click "AI Check" on the Desktop: opens http://127.0.0.1:7860, paste text, Cmd+Enter.
-- Terminal: `~/.local/bin/aicheck draft.md` or `pbpaste | ~/.local/bin/aicheck -`
+## Optional: a server instead
 
-## Self-host your own copy
-
-1. Accept the terms on huggingface.co/pangram/editlens_roberta-large.
-2. `HF_TOKEN=hf_... python export_onnx.py --push you/aicheck-editlens-int8` (private repo).
-3. Render web service, Standard plan (2 GB): build `pip install -r requirements.txt`, start `python aicheck.py`, env `AICHECK_SERVER=1`, `HF_TOKEN`, `AICHECK_PASSWORD`, `AICHECK_ONNX_REPO=you/aicheck-editlens-int8`.
-4. Chrome: load `extension/` unpacked, set server URL and password in its popup.
-
-## Hosted (Render)
-
-Start command `python aicheck.py` with env `AICHECK_SERVER=1`, `HF_TOKEN` (read access to rahulxc/aicheck-editlens-int8), `AICHECK_PASSWORD`. Uses the int8 ONNX export (corr 0.998 with fp32, 96% same band), about 950 MB RAM, so Render Standard (2 GB).
+If you want it on a server, export int8 ONNX to a private HF repo (`HF_TOKEN=hf_... python export_onnx.py --push you/aicheck-editlens-int8`), then run `python aicheck.py` with env `AICHECK_SERVER=1`, `HF_TOKEN`, `AICHECK_PASSWORD`, `AICHECK_ONNX_REPO=you/aicheck-editlens-int8` on a box with 2 GB RAM. Set the server URL and password in the extension popup.
 
 ## Bands
 

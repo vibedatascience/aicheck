@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-const DEF = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: true, dimAI: false, demo: false, demoMedia: true };
+const DEF = { server: "http://127.0.0.1:7860", password: "", enabled: true, showShort: true, dimAI: false, demo: false, demoMedia: true };
 const COL = { "likely AI": "#E60023", "can't tell": "#64748b", "likely human": "#0d9488", short: "#cbd5e1", pending: "#e2e8f0", error: "#f59e0b" };
 const ORDER = ["likely AI", "can't tell", "likely human", "short", "pending"];
 const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -8,7 +8,7 @@ async function load() {
   const s = { ...DEF, ...(await chrome.storage.local.get(Object.keys(DEF))) };
   $("#server").value = s.server; $("#password").value = s.password;
   $("#enabled").checked = s.enabled; $("#showShort").checked = s.showShort; $("#dimAI").checked = s.dimAI; $("#demo").checked = s.demo; $("#demoMedia").checked = s.demoMedia;
-  if (!s.password) $("#set").open = true;
+  
 }
 
 async function tab() {

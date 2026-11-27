@@ -1,5 +1,5 @@
 // aicheck background: one request at a time to the server, cached by text hash.
-const DEFAULTS = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: true, dimAI: false };
+const DEFAULTS = { server: "http://127.0.0.1:7860", password: "", enabled: true, showShort: true, dimAI: false };
 const CACHE_MAX = 1500;
 let queue = [];
 let busy = false;
@@ -32,17 +32,23 @@ async function cachePut(key, val) {
 
 async function callServer(text, path = "/quick") {
   const s = await settings();
-  if (!s.password) throw new Error("no password set");
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 90000);
+  let r;
   try {
-    const r = await fetch(s.server.replace(/\/$/, "") + path, {
+    r = await fetch(s.server.replace(/\/$/, "") + path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Basic " + btoa("ext:" + s.password) },
+      headers: s.password ? { "Content-Type": "application/json", "Authorization": "Basic " + btoa("ext:" + s.password) } : { "Content-Type": "application/json" },
       body: JSON.stringify({ text }),
       signal: ctrl.signal,
     });
-    if (r.status === 401) throw new Error("wrong password");
+  } catch (e) {
+    clearTimeout(timer);
+    throw new Error(/127\.0\.0\.1|localhost/.test(s.server) ? "local server not running (python aicheck.py)" : "server unreachable");
+  }
+  try {
+    if (r.status === 401) throw new Error(s.password ? "wrong password" : "server needs a password");
     if (!r.ok) throw new Error("server " + r.status);
     return await r.json();
   } finally {
