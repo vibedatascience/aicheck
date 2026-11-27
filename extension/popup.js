@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-const DEF = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: true };
+const DEF = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: false, dimAI: false };
 const COL = { "likely AI": "#E60023", "can't tell": "#64748b", "likely human": "#0d9488", short: "#cbd5e1", pending: "#e2e8f0", error: "#f59e0b" };
 const ORDER = ["likely AI", "can't tell", "likely human", "short", "pending"];
 const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -7,7 +7,7 @@ const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 async function load() {
   const s = { ...DEF, ...(await chrome.storage.local.get(Object.keys(DEF))) };
   $("#server").value = s.server; $("#password").value = s.password;
-  $("#enabled").checked = s.enabled; $("#showShort").checked = s.showShort;
+  $("#enabled").checked = s.enabled; $("#showShort").checked = s.showShort; $("#dimAI").checked = s.dimAI;
   if (!s.password) $("#set").open = true;
 }
 
@@ -36,7 +36,7 @@ async function stats() {
   const pct = scored ? Math.round(100 * cnt["likely AI"] / scored) : 0;
   const tot = rows.length || 1;
   $("#stats").innerHTML = rows.length ? `
-    <div class="big"><b style="color:#E60023">${pct}%</b><span class="lbl">of scored posts read as likely AI (${cnt["likely AI"]} of ${scored})</span></div>
+    <div class="big"><b style="color:#E60023">${pct}%</b><span class="lbl">of scored posts read as likely AI (${cnt["likely AI"]} of ${scored})${rows.filter(x => x.slop).length ? ` · ${rows.filter(x => x.slop).length} marked as slop` : ""}</span></div>
     <div class="stack">${ORDER.concat(["error"]).filter(k => cnt[k]).map(k => `<div title="${k}: ${cnt[k]}" style="width:${100 * cnt[k] / tot}%;background:${COL[k]}"></div>`).join("")}</div>
     <div class="legend lbl">${ORDER.concat(["error"]).filter(k => cnt[k]).map(k => `<span><i class="sq" style="background:${COL[k]}"></i>${k} ${cnt[k]}</span>`).join("")}</div>`
     : r.found ? '<div class="empty">Scroll the feed to start scoring.</div>'
@@ -55,6 +55,7 @@ async function stats() {
 
 $("#enabled").onchange = e => chrome.storage.local.set({ enabled: e.target.checked });
 $("#showShort").onchange = e => chrome.storage.local.set({ showShort: e.target.checked });
+$("#dimAI").onchange = e => chrome.storage.local.set({ dimAI: e.target.checked });
 $("#save").onclick = async () => {
   await chrome.storage.local.set({ server: $("#server").value.trim() || DEF.server, password: $("#password").value });
   $("#msg").textContent = "saved"; $("#msg").style.color = "#0d9488";

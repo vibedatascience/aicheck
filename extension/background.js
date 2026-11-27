@@ -1,5 +1,5 @@
 // aicheck background: one request at a time to the server, cached by text hash.
-const DEFAULTS = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: true };
+const DEFAULTS = { server: "https://aicheck-opr8.onrender.com", password: "", enabled: true, showShort: false, dimAI: false };
 const CACHE_MAX = 1500;
 let queue = [];
 let busy = false;
@@ -78,6 +78,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       // newest requests first: what is on screen now matters more than what scrolled past
       queue.unshift({ text: msg.text, resolve: reply });
       pump();
+    })();
+    return true;
+  }
+  if (msg.type === "sentences") {
+    (async () => {
+      const key = "s" + hash(msg.text);
+      try {
+        let res = await cacheGet(key);
+        if (!res) { res = await callServer(msg.text, "/sentences"); await cachePut(key, res); }
+        reply({ ok: true, ...res });
+      } catch (e) { reply({ ok: false, error: String(e.message || e) }); }
     })();
     return true;
   }

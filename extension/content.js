@@ -1,13 +1,21 @@
-// aicheck content script: finds LinkedIn feed posts, asks the background to score them, adds a badge.
+// aicheck content script v2: quiet badges, loud AI flag, click card, in-post sentence highlights.
 (() => {
   const POST_SEL = ['[role="listitem"][componentkey]', ".feed-shared-update-v2", '[data-urn^="urn:li:activity"]'];
   const TEXT_SEL = ['[data-testid="expandable-text-box"]', ".update-components-text", ".feed-shared-inline-show-more-text"];
   const REACTION = /(likes|loves|celebrates|supports|finds .* (funny|insightful)|is curious about|commented on|reposted|reacted to|follows)\b/i;
   const MIN_FULL = 75, MIN_LOW = 40, CUTS = [0.05, 0.30];
-  const state = new Map(); // post element -> {status, score, words, verdict, author, snippet}
-  let enabled = true, showShort = true;
+  const EVID = {
+    ai: "0.5% of human texts and 64% of AI texts score this high.",
+    unclear: "26% of human texts and 30% of AI texts score in this range.",
+    human: "73% of human texts and 7% of AI texts score this low.",
+  };
+  const LABEL = { ai: "AI", unclear: "unclear", human: "human" };
+  const state = new Map();
+  let opts = { enabled: true, showShort: false, dimAI: false };
+  let card = null, cardFor = null;
 
   const words = t => (t.match(/\b\w+\b/g) || []).length;
+  const textBox = el => { for (const s of TEXT_SEL) { const b = el.querySelector(s); if (b) return b; } return null; };
 
   function postText(el) {
     let best = "";
@@ -30,102 +38,237 @@
 
   function findPosts() {
     const out = new Set();
-    for (const sel of POST_SEL) document.querySelectorAll(sel).forEach(e => {
-      if (e.querySelector(TEXT_SEL.join(","))) out.add(e);
-    });
-    // drop posts nested inside other posts (reshares)
+    for (const sel of POST_SEL) document.querySelectorAll(sel).forEach(e => { if (textBox(e)) out.add(e); });
     return [...out].filter(e => ![...out].some(o => o !== e && o.contains(e)));
   }
 
-  const verdictOf = (s, w) => w < MIN_LOW ? "short" : s >= CUTS[1] ? "likely AI" : s >= CUTS[0] ? "can't tell" : "likely human";
-  const COLOR = { "likely AI": "#E60023", "can't tell": "#64748b", "likely human": "#0d9488", short: "#94a3b8", pending: "#cbd5e1", error: "#f59e0b" };
+  const band = s => s >= CUTS[1] ? "ai" : s >= CUTS[0] ? "unclear" : "human";
+  const pct = s => Math.round(s * 100);
+  // 5-step meter on the calibrated scale: 0-.05 | .05-.15 | .15-.30 | .30-.70 | .70-1
+  const STEPS = [0.05, 0.15, 0.30, 0.70, 1.01];
+  const level = s => STEPS.findIndex(c => s < c) + 1;
+  const meter = (s, cls = "") => `<span class="aic-m ${cls}">${STEPS.map((_, i) => `<i class="${i < level(s) ? "on" : ""}"></i>`).join("")}</span>`;
 
-  function gauge(score) {
-    const x = v => Math.round(Math.min(v, 1) * 56);
-    return `<svg class="aic-g" width="60" height="8" viewBox="0 0 60 8" aria-hidden="true">
-      <rect x="2" y="2" width="${x(CUTS[0])}" height="4" fill="#0d9488" opacity=".45"/>
-      <rect x="${2 + x(CUTS[0])}" y="2" width="${x(CUTS[1]) - x(CUTS[0])}" height="4" fill="#64748b" opacity=".4"/>
-      <rect x="${2 + x(CUTS[1])}" y="2" width="${56 - x(CUTS[1])}" height="4" fill="#E60023" opacity=".35"/>
-      <rect x="${Math.max(1, 2 + x(score) - 1)}" y="0" width="2" height="8" fill="#0f172a"/></svg>`;
-  }
-
-  function badge(el, st) {
-    let b = el.querySelector(":scope .aic-badge");
-    const box = el.querySelector(TEXT_SEL.join(","));
+  function render(el, st) {
+    let b = el.querySelector(".aic-badge");
+    const box = textBox(el);
     if (!b) {
-      b = document.createElement("div");
+      b = document.createElement("button");
+      b.type = "button";
       b.className = "aic-badge";
+      b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); openCard(el, b); });
       (box && box.parentElement ? box.parentElement : el).insertBefore(b, box || el.firstChild);
     }
-    const v = st.status === "done" ? st.verdict : st.status;
-    const low = st.status === "done" && st.words < MIN_FULL && v !== "short";
-    b.dataset.v = v;
+    const kind = st.status === "done" ? (st.words < MIN_LOW ? "short" : band(st.score)) : st.status;
+    const low = st.status === "done" && st.words < MIN_FULL && kind !== "short";
+    b.dataset.k = kind;
     b.classList.toggle("aic-low", low);
-    el.classList.toggle("aic-ai", v === "likely AI");
-    el.style.setProperty("--aic-c", COLOR[v] || "#cbd5e1");
-    if (v === "pending") {
-      b.innerHTML = `<span class="aic-dot aic-pulse"></span><span class="aic-v">checking</span>`;
-    } else if (v === "error") {
-      b.innerHTML = `<span class="aic-dot"></span><span class="aic-v">aicheck: ${st.error}</span>`;
-    } else if (v === "short") {
-      b.innerHTML = `<span class="aic-dot"></span><span class="aic-v">short</span><span class="aic-s">${st.words}w</span>`;
-      b.title = `Only ${st.words} words. The model needs 75+.`;
-    } else {
-      b.innerHTML = `<span class="aic-dot"></span><span class="aic-v">${v}</span><span class="aic-s">${st.score.toFixed(2)}</span>${gauge(st.score)}${low ? '<span class="aic-lc">low confidence</span>' : ""}`;
-      b.title = `aicheck score ${st.score.toFixed(3)} on ${st.words} words` + (low ? ". Under 75 words, so treat as a rough read." : "");
-    }
-    b.style.display = (!enabled || (v === "short" && !showShort)) ? "none" : "";
+    el.classList.toggle("aic-post-ai", kind === "ai");
+    el.classList.toggle("aic-dim", kind === "ai" && opts.dimAI);
+    if (kind === "pending") b.innerHTML = `<span class="aic-dot"></span>`;
+    else if (kind === "error") b.innerHTML = `<span class="aic-dot"></span><span class="aic-t">aicheck: ${st.error}</span>`;
+    else if (kind === "short") b.innerHTML = `<span class="aic-t">${st.words}w</span>`;
+    else if (kind === "human") b.innerHTML = `<span class="aic-dot"></span><span class="aic-t">human</span>`;
+    else if (kind === "unclear") b.innerHTML = `<span class="aic-t">unclear</span><span class="aic-n">${pct(st.score)}</span>`;
+    else b.innerHTML = `<span class="aic-t">AI</span><span class="aic-n">${pct(st.score)}</span>${meter(st.score)}`;
+    b.title = kind === "short" ? `${st.words} words: too short to score (needs 40+)` : kind === "pending" ? "aicheck: scoring" : "aicheck: click for details";
+    b.hidden = !opts.enabled || (kind === "short" && !opts.showShort);
+    let f = el.querySelector(".aic-slop");
+    if ((kind === "ai" || kind === "unclear") && opts.enabled) {
+      if (!f) {
+        f = document.createElement("button");
+        f.type = "button"; f.className = "aic-slop";
+        f.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); markSlop(el, state.get(el)); });
+        b.after(f);
+      }
+      f.dataset.s = st.slop || "";
+      f.innerHTML = st.slop === "done" ? `${SLOP_ICON}<span>marked</span>` : st.slop === "busy" ? `${SLOP_ICON}<span>...</span>` : `${SLOP_ICON}<span>AI slop</span>`;
+      f.title = st.slop === "done" ? "Sent to LinkedIn as \"Seems like AI slop\"" : st.slop === "error" ? `Could not mark: ${st.slopError}` : "Tell LinkedIn this post seems like AI slop (same as ... menu > Seems like AI slop)";
+      f.disabled = st.slop === "done" || st.slop === "busy";
+    } else if (f) f.remove();
+    if (cardFor === el) fillCard(el, st);
   }
 
+  // ---------- detail card ----------
+  function openCard(el, anchor) {
+    const st = state.get(el);
+    if (!st || st.status !== "done" || st.words < MIN_LOW) return;
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "aic-card";
+      document.body.appendChild(card);
+      document.addEventListener("click", e => { if (card && !card.contains(e.target) && !e.target.closest(".aic-badge")) closeCard(); }, true);
+      document.addEventListener("keydown", e => { if (e.key === "Escape") closeCard(); });
+      window.addEventListener("scroll", () => cardFor && place(), { passive: true });
+    }
+    cardFor = el; card.anchor = anchor;
+    fillCard(el, st);
+    card.hidden = false;
+    place();
+  }
+  function closeCard() { if (card) card.hidden = true; cardFor = null; }
+  function place() {
+    const r = card.anchor.getBoundingClientRect(), h = card.offsetHeight;
+    const below = r.bottom + 6, above = r.top - h - 6;
+    const top = below + h + 8 <= window.innerHeight ? below : above >= 8 ? above : Math.max(8, window.innerHeight - h - 8);
+    card.style.top = top + "px";
+    card.style.left = Math.min(window.innerWidth - card.offsetWidth - 8, Math.max(8, r.left)) + "px";
+  }
+
+  function gauge(s) {
+    const W = 248, x = v => 4 + Math.min(v, 1) * (W - 8);
+    return `<svg width="${W}" height="30" viewBox="0 0 ${W} 30">
+      <rect x="4" y="9" width="${x(CUTS[0]) - 4}" height="8" rx="2" fill="#0d9488" opacity=".55"/>
+      <rect x="${x(CUTS[0])}" y="9" width="${x(CUTS[1]) - x(CUTS[0])}" height="8" fill="#94a3b8" opacity=".55"/>
+      <rect x="${x(CUTS[1])}" y="9" width="${W - 4 - x(CUTS[1])}" height="8" rx="2" fill="#E60023" opacity=".45"/>
+      <rect x="${x(s) - 1.5}" y="4" width="3" height="18" rx="1" fill="#0f172a"/>
+      <text x="4" y="29">0</text><text x="${x(CUTS[0]) - 3}" y="29">.05</text><text x="${x(CUTS[1]) - 3}" y="29">.30</text><text x="${W - 4}" y="29" text-anchor="end">1</text></svg>
+      <div class="aic-c-key"><span><b style="background:#0d9488;opacity:.6"></b>human</span><span><b style="background:#94a3b8"></b>unclear</span><span><b style="background:#E60023;opacity:.6"></b>AI</span></div>`;
+  }
+
+  function fillCard(el, st) {
+    const k = band(st.score), low = st.words < MIN_FULL;
+    const hl = st.hl || {};
+    card.dataset.k = k;
+    card.innerHTML = `
+      <div class="aic-c-top"><span class="aic-c-big">${pct(st.score)}</span><span class="aic-c-k">${k === "ai" ? "sounds like AI" : k === "unclear" ? "can't tell" : "sounds human"}</span>
+        <button class="aic-x" type="button" aria-label="Close">&times;</button></div>
+      ${gauge(st.score)}
+      <div class="aic-c-ev">${EVID[k]}</div>
+      <div class="aic-c-meta">${st.words} words${low ? " · under 75, rough read" : ""}</div>
+      <div class="aic-c-act">
+        <button class="aic-hl" type="button" ${hl.status === "loading" ? "disabled" : ""}>${
+          hl.status === "loading" ? `Finding... ~${Math.max(3, Math.round(st.words / 20))}s` :
+          hl.status === "done" ? (hl.on ? "Hide highlights" : "Show highlights") : "Highlight lines"}</button>
+        <button class="aic-slopbtn" type="button" ${st.slop === "done" || st.slop === "busy" ? "disabled" : ""}>${SLOP_ICON} ${st.slop === "done" ? "Marked as AI slop" : "Mark as AI slop"}</button>
+        ${hl.status === "error" ? `<span class="aic-err">${hl.error}</span>` : ""}
+        ${st.slop === "error" ? `<span class="aic-err">${st.slopError}</span>` : ""}
+      </div>
+      ${hl.status === "done" && hl.on ? (hl.top.length
+        ? `<div class="aic-c-leg">${hl.top.map((_, i) => `<i class="h${i + 1}"></i>`).join("")} ${hl.top.length} line${hl.top.length > 1 ? "s" : ""} marked, darker = more AI-sounding</div>`
+        : `<div class="aic-c-leg">No single line stands out. The tone is spread evenly.</div>`) : ""}`;
+    card.querySelector(".aic-x").onclick = closeCard;
+    card.querySelector(".aic-hl").onclick = () => toggleHighlights(el, st);
+    card.querySelector(".aic-slopbtn").onclick = () => markSlop(el, st);
+  }
+
+  // ---------- in-post sentence highlights (CSS Custom Highlight API, no DOM edits) ----------
+  const HL = ["aic-h1", "aic-h2", "aic-h3"].map(n => { const h = new Highlight(); CSS.highlights.set(n, h); return h; });
+
+  function rangeFor(box, sentence) {
+    const nodes = [], walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let full = "";
+    while (walker.nextNode()) { nodes.push([walker.currentNode, full.length]); full += walker.currentNode.nodeValue; }
+    const pat = sentence.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+    const m = new RegExp(pat).exec(full);
+    if (!m) return null;
+    const at = off => { for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i][1] <= off) return [nodes[i][0], off - nodes[i][1]]; };
+    const r = new Range();
+    const [sn, so] = at(m.index), [en, eo] = at(m.index + m[0].length);
+    r.setStart(sn, so); r.setEnd(en, eo);
+    return r;
+  }
+
+  function paint() {
+    HL.forEach(h => h.clear());
+    state.forEach((st, el) => {
+      if (!st.hl || !st.hl.on || !el.isConnected) return;
+      const box = textBox(el);
+      st.hl.top.forEach((s, i) => { const r = box && rangeFor(box, s); if (r) HL[i].add(r); });
+    });
+  }
+
+  function toggleHighlights(el, st) {
+    if (st.hl && st.hl.status === "done") { st.hl.on = !st.hl.on; paint(); return fillCard(el, st); }
+    st.hl = { status: "loading" };
+    fillCard(el, st);
+    chrome.runtime.sendMessage({ type: "sentences", text: st.text }, res => {
+      if (chrome.runtime.lastError || !res || !res.ok) {
+        st.hl = { status: "error", error: (res && res.error) || "extension reloaded, refresh page" };
+      } else {
+        const ranked = res.sentences.filter(s => s.z > 0.5).sort((a, b) => a.rank - b.rank).slice(0, 3).map(s => s.text);
+        st.hl = { status: "done", on: true, top: ranked };
+        const box = textBox(el);
+        if (box) { box.style.webkitLineClamp = "unset"; box.style.display = "block"; box.style.overflow = "visible"; }
+      }
+      paint();
+      if (cardFor === el) { fillCard(el, st); place(); }
+    });
+  }
+
+  // ---------- LinkedIn's own "Seems like AI slop" feedback, one post per click ----------
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function markSlop(el, st) {
+    if (st.slop === "busy" || st.slop === "done") return;
+    st.slop = "busy"; render(el, st);
+    const ctl = el.querySelector('button[aria-label^="Open control menu"]');
+    try {
+      if (!ctl) throw new Error("menu button not found");
+      ctl.click();
+      let item = null;
+      for (let i = 0; i < 25 && !item; i++) {
+        await sleep(100);
+        item = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(m => /seems like ai slop/i.test(m.innerText || ""));
+      }
+      if (!item) { ctl.click(); throw new Error("this post has no AI slop option"); }
+      item.click();
+      st.slop = "done";
+    } catch (e) {
+      st.slop = "error"; st.slopError = String(e.message || e);
+    }
+    if (el.isConnected) render(el, st);
+    if (cardFor === el) fillCard(el, st);
+  }
+  const SLOP_ICON = '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 15V2m0 0h8.5l-1.8 3 1.8 3H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+
+  // ---------- scoring ----------
   function score(el) {
-    if (state.has(el) || !enabled) return;
-    const text = postText(el);
-    const w = words(text);
-    const st = { status: "pending", words: w, author: author(el), snippet: text.slice(0, 90) };
+    if (state.has(el) || !opts.enabled) return;
+    const text = postText(el), w = words(text);
+    const st = { status: "pending", words: w, author: author(el), snippet: text.slice(0, 90), text };
     state.set(el, st);
-    if (w < MIN_LOW) { Object.assign(st, { status: "done", verdict: "short", score: null }); return badge(el, st); }
-    badge(el, st);
+    if (w < MIN_LOW) { Object.assign(st, { status: "done", score: null }); return render(el, st); }
+    render(el, st);
     chrome.runtime.sendMessage({ type: "score", text }, res => {
-      if (chrome.runtime.lastError || !res) { Object.assign(st, { status: "error", error: "extension reloaded, refresh page" }); }
-      else if (!res.ok) { Object.assign(st, { status: "error", error: res.error }); }
-      else Object.assign(st, { status: "done", score: res.score, verdict: verdictOf(res.score, w) });
-      badge(el, st);
+      if (chrome.runtime.lastError || !res) Object.assign(st, { status: "error", error: "extension reloaded, refresh page" });
+      else if (!res.ok) Object.assign(st, { status: "error", error: res.error });
+      else Object.assign(st, { status: "done", score: res.score });
+      render(el, st);
     });
   }
 
   const io = new IntersectionObserver(entries => {
     entries.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); score(e.target); } });
   }, { rootMargin: "800px 0px" });
-
   const seen = new WeakSet();
-  function scan() {
-    findPosts().forEach(p => { if (!seen.has(p)) { seen.add(p); io.observe(p); } });
-  }
+  const scan = () => findPosts().forEach(p => { if (!seen.has(p)) { seen.add(p); io.observe(p); } });
+  let pend = false;
+  new MutationObserver(() => { if (!pend) { pend = true; setTimeout(() => { pend = false; scan(); }, 400); } })
+    .observe(document.body, { childList: true, subtree: true });
 
-  let pending = false;
-  new MutationObserver(() => {
-    if (pending) return;
-    pending = true;
-    setTimeout(() => { pending = false; scan(); }, 400);
-  }).observe(document.body, { childList: true, subtree: true });
-
-  chrome.storage.local.get(["enabled", "showShort"]).then(s => {
-    enabled = s.enabled !== false; showShort = s.showShort !== false; scan();
+  chrome.storage.local.get(["enabled", "showShort", "dimAI"]).then(s => {
+    opts = { enabled: s.enabled !== false, showShort: s.showShort === true, dimAI: s.dimAI === true };
+    scan();
   });
   chrome.storage.onChanged.addListener(ch => {
-    if (ch.enabled) enabled = ch.enabled.newValue !== false;
-    if (ch.showShort) showShort = ch.showShort.newValue !== false;
+    if (ch.enabled) opts.enabled = ch.enabled.newValue !== false;
+    if (ch.showShort) opts.showShort = ch.showShort.newValue === true;
+    if (ch.dimAI) opts.dimAI = ch.dimAI.newValue === true;
     if (ch.password || ch.server || ch.cache) [...state.entries()].forEach(([el, st]) => {
       if (st.status === "error" || (ch.cache && !ch.cache.newValue)) { el.querySelector(".aic-badge")?.remove(); state.delete(el); seen.delete(el); }
     });
-    state.forEach((st, el) => badge(el, st));
+    state.forEach((st, el) => render(el, st));
     scan();
   });
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "stats") {
       const rows = [];
-      state.forEach((st, el) => { if (el.isConnected) rows.push({ ...st, id: rows.length }); });
+      state.forEach((st, el) => {
+        if (!el.isConnected) return;
+        const kind = st.status === "done" ? (st.words < MIN_LOW ? "short" : ({ ai: "likely AI", unclear: "can't tell", human: "likely human" })[band(st.score)]) : st.status;
+        rows.push({ slop: st.slop === "done", status: st.status, verdict: kind, score: st.score, words: st.words, author: st.author, snippet: st.snippet, id: rows.length });
+      });
       reply({ found: findPosts().length, rows });
     }
     if (msg.type === "scrollTo") {
