@@ -2,7 +2,7 @@
 
 Adds a badge to each LinkedIn feed post: likely AI / can't tell / likely human, scored by the aicheck server running on your own computer (http://127.0.0.1:7860).
 
-Install: start aicheck on your computer (see the main README), then chrome://extensions > Developer mode on > Load unpacked > pick this folder. Reload LinkedIn. Settings in the popup only matter if you run the server somewhere else.
+Install: start aicheck on your computer (see the main README), then chrome://extensions > Developer mode on > Load unpacked > pick this folder. Reload LinkedIn or X. Settings in the popup only matter if you run the server somewhere else.
 
 - Likely AI: solid red pill with a 5-step meter. Unclear: outlined pill. Human: small green dot. Under 40 words: hidden (toggle in Settings). Under 75 words: outlined, tentative style.
 - Click a badge: card with gauge, how often human/AI texts land there, "Highlight lines" (marks the most AI-sounding sentences inside the post via /sentences) and "Mark as AI slop".
